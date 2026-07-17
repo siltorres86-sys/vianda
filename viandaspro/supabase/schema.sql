@@ -25,18 +25,18 @@ create table if not exists public.user_roles (
 );
 
 -- Función helper: ¿el usuario actual es admin?
--- SECURITY DEFINER para poder leer user_roles desde las políticas RLS
--- sin que el usuario necesite SELECT directo sobre user_roles.
--- EXECUTE se revoca de anon/public para que no sea invocable vía REST
--- sin sesión; se concede a authenticated para que las políticas funcionen.
--- La función solo devuelve info del propio auth.uid(), no filtra datos
--- de otros usuarios.
-create or replace function public.is_admin()
+-- Vive en el esquema `security` (no `public`) para que PostgREST no la
+-- exponga vía /rest/v1/rpc/is_admin. Las políticas RLS sí pueden invocarla.
+-- SECURITY DEFINER para leer user_roles sin que el usuario necesite
+-- SELECT directo sobre esa tabla. Solo devuelve info del propio auth.uid().
+create schema if not exists security;
+
+create or replace function security.is_admin()
 returns boolean
 language sql
 stable
 security definer
-set search_path = public
+set search_path = public, auth
 as $$
   select exists (
     select 1 from public.user_roles
@@ -44,34 +44,34 @@ as $$
   )
 $$;
 
-revoke execute on function public.is_admin() from public;
-revoke execute on function public.is_admin() from anon;
-grant execute on function public.is_admin() to authenticated;
+revoke execute on function security.is_admin() from public;
+revoke execute on function security.is_admin() from anon;
+grant execute on function security.is_admin() to authenticated;
 
 alter table public.user_roles enable row level security;
 
--- Solo admins pueden ver/modificar la tabla de roles (usa is_admin para
--- evitar recursión infinita: las políticas de user_roles no pueden
+-- Solo admins pueden ver/modificar la tabla de roles (usa security.is_admin
+-- para evitar recursión infinita: las políticas de user_roles no pueden
 -- consultar user_roles directamente).
 drop policy if exists "admins pueden ver roles" on public.user_roles;
 create policy "admins pueden ver roles"
   on public.user_roles for select
-  using (public.is_admin());
+  using (security.is_admin());
 
 drop policy if exists "admins pueden asignar roles" on public.user_roles;
 create policy "admins pueden asignar roles"
   on public.user_roles for insert
-  with check (public.is_admin());
+  with check (security.is_admin());
 
 drop policy if exists "admins pueden actualizar roles" on public.user_roles;
 create policy "admins pueden actualizar roles"
   on public.user_roles for update
-  using (public.is_admin());
+  using (security.is_admin());
 
 drop policy if exists "admins pueden borrar roles" on public.user_roles;
 create policy "admins pueden borrar roles"
   on public.user_roles for delete
-  using (public.is_admin());
+  using (security.is_admin());
 
 -- ---------- CLIENTES ----------
 create table if not exists public.clientes (
